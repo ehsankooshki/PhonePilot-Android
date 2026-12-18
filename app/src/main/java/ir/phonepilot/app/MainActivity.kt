@@ -79,10 +79,53 @@ class MainActivity : Activity() {
                 spoken.contains("برگشت") -> PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.BACK)
                 spoken.contains("اسکرول") && spoken.contains("پایین") -> PhonePilotAccessibilityService.scroll(false)
                 spoken.contains("اسکرول") && spoken.contains("بالا") -> PhonePilotAccessibilityService.scroll(true)
+                isAppLaunchCommand(spoken) -> {
+                    if (!launchAppBySpokenName(spoken)) status.append("\nبرنامه‌ای با این نام پیدا نشد.")
+                }
                 else -> status.append("\nاین فرمان در نسخه فعلی پشتیبانی نمی‌شود.")
             }
         }
     }
+
+    private fun isAppLaunchCommand(command: String): Boolean {
+        val c = normalize(command)
+        return listOf("بازکن", "اجراکن", "بروبه", "بازشود").any { c.contains(it) }
+    }
+
+    private fun launchAppBySpokenName(command: String): Boolean {
+        val c = normalize(command)
+        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(launchIntent, PackageManager.MATCH_ALL)
+        val aliases = mapOf(
+            "تلگرام" to listOf("telegram"),
+            "واتساپ" to listOf("whatsapp"),
+            "اینستاگرام" to listOf("instagram"),
+            "بله" to listOf("bale"),
+            "ایتا" to listOf("eitaa"),
+            "روبیکا" to listOf("rubika"),
+            "گپ" to listOf("gap"),
+            "سروش" to listOf("soroush")
+        )
+        val packageHints = aliases.entries.firstOrNull { c.contains(normalize(it.key)) }?.value.orEmpty()
+        val match = apps.firstOrNull { info ->
+            val label = normalize(info.loadLabel(packageManager).toString())
+            val pkg = info.activityInfo.packageName.lowercase(Locale.ROOT)
+            packageHints.any { pkg.contains(it) || label.contains(it) } ||
+                (label.length >= 3 && c.contains(label))
+        } ?: return false
+        val launch = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return false
+        startActivity(launch)
+        status.append("\nبرنامه ${match.loadLabel(packageManager)} باز شد.")
+        return true
+    }
+
+    private fun normalize(value: String): String = value
+        .lowercase(Locale.ROOT)
+        .replace('ي', 'ی')
+        .replace('ك', 'ک')
+        .replace("‌", "")
+        .replace(" ", "")
+        .replace("را", "")
 
     private fun loadApps() {
         appList.removeAllViews()
