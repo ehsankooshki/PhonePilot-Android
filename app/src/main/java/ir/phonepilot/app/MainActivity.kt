@@ -1,153 +1,149 @@
 package ir.phonepilot.app
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.graphics.BitmapFactory
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.*
-import android.content.pm.PackageManager
-import android.content.pm.ResolveInfo
 import java.util.Locale
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var appList: LinearLayout
+    private lateinit var preview: ImageView
+    private lateinit var snapshot: TextView
     private val requestSpeech = 410
+    private val requestCapture = 411
+    private var receiverRegistered = false
+
+    private val frameReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val bytes = intent?.getByteArrayExtra(ScreenCaptureService.EXTRA_FRAME) ?: return
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
+            preview.setImageBitmap(bitmap)
+            status.text = "مشاهده صفحه فعال است؛ تصویر فقط در همین برنامه نمایش داده می‌شود."
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 28, 24, 24)
-            layoutParams = ViewGroup.LayoutParams(-1, -1)
-        }
-        val title = TextView(this).apply { text = "PhonePilot"; textSize = 28f; gravity = Gravity.CENTER }
-        status = TextView(this).apply {
-            text = "کنترل گوشی فقط با اجازه و تأیید شما انجام می‌شود."
-            textSize = 14f
-            setPadding(0, 16, 0, 16)
-        }
-        root.addView(title)
+        val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(20,20,20,16); layoutParams=ViewGroup.LayoutParams(-1,-1) }
+        root.addView(TextView(this).apply { text="PhonePilot"; textSize=28f; gravity=Gravity.CENTER })
+        status = TextView(this).apply { text="مشاهده و کنترل فقط با اجازه شما انجام می‌شود."; textSize=14f; setPadding(0,10,0,10) }
         root.addView(status)
-        root.addView(actionButton("فعال‌سازی سرویس دسترس‌پذیری") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
-        root.addView(actionButton("فرمان صوتی فارسی") { startVoiceCommand() })
-        root.addView(actionButton("خانه") { PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.HOME) })
-        root.addView(actionButton("برگشت") { PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.BACK) })
-        root.addView(actionButton("اسکرول پایین") { PhonePilotAccessibilityService.scroll(false) })
-        root.addView(actionButton("اسکرول بالا") { PhonePilotAccessibilityService.scroll(true) })
-        root.addView(actionButton("توقف اضطراری سرویس") {
-            android.app.AlertDialog.Builder(this)
-                .setTitle("توقف PhonePilot")
-                .setMessage("سرویس کنترل خاموش شود؟ برای فعال‌سازی مجدد باید به تنظیمات دسترس‌پذیری برگردید.")
-                .setNegativeButton("انصراف", null)
-                .setPositiveButton("توقف") { _, _ -> PhonePilotAccessibilityService.stop(); status.text = "درخواست توقف سرویس ارسال شد." }
-                .show()
+        root.addView(button("فعال‌سازی سرویس دسترس‌پذیری") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+        root.addView(button("شروع مشاهده صفحه گوشی") { requestCapture() })
+        root.addView(button("توقف مشاهده صفحه") { stopCapture() })
+        root.addView(button("خواندن متن قابل‌دسترسی صفحه") { snapshot.text=PhonePilotAccessibilityService.getScreenText(); snapshot.visibility=View.VISIBLE })
+        root.addView(button("فرمان صوتی فارسی") { voice() })
+        root.addView(button("خانه") { PhonePilotAccessibilityService.performGlobalAction(2) })
+        root.addView(button("برگشت") { PhonePilotAccessibilityService.performGlobalAction(1) })
+        root.addView(button("اسکرول پایین") { PhonePilotAccessibilityService.scroll(false) })
+        root.addView(button("اسکرول بالا") { PhonePilotAccessibilityService.scroll(true) })
+        root.addView(button("توقف اضطراری") {
+            android.app.AlertDialog.Builder(this).setTitle("توقف PhonePilot")
+                .setMessage("مشاهده و سرویس کنترل متوقف شود؟")
+                .setNegativeButton("انصراف",null).setPositiveButton("توقف") { _,_ -> stopCapture(); PhonePilotAccessibilityService.stop(); status.text="سرویس متوقف شد." }.show()
         })
-        root.addView(TextView(this).apply { text = "برنامه‌های نصب‌شده"; textSize = 19f; setPadding(0, 18, 0, 8) })
-        val scroll = ScrollView(this)
-        appList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(appList)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(TextView(this).apply { text="پیش‌نمایش صفحه"; textSize=18f; setPadding(0,12,0,5) })
+        preview=ImageView(this).apply { adjustViewBounds=true; scaleType=ImageView.ScaleType.FIT_CENTER; setBackgroundColor(0xFFECEFF1.toInt()); minimumHeight=160 }
+        root.addView(preview,LinearLayout.LayoutParams(-1,190))
+        snapshot=TextView(this).apply { textSize=11f; visibility=View.GONE; setPadding(0,8,0,8) }
+        val scroll=ScrollView(this)
+        val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        body.addView(snapshot)
+        body.addView(TextView(this).apply { text="برنامه‌های نصب‌شده"; textSize=18f; setPadding(0,12,0,6) })
+        appList=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        body.addView(appList); scroll.addView(body)
+        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         setContentView(root)
         loadApps()
-    }
-
-    private fun actionButton(label: String, action: () -> Unit): Button =
-        Button(this).apply { text = label; setOnClickListener { action() } }
-
-    private fun startVoiceCommand() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "فرمان را بگویید")
+        val filter=IntentFilter(ScreenCaptureService.ACTION_FRAME)
+        if (Build.VERSION.SDK_INT>=33) registerReceiver(frameReceiver,filter,Context.RECEIVER_NOT_EXPORTED) else {
+            @Suppress("DEPRECATION") registerReceiver(frameReceiver,filter)
         }
-        try { startActivityForResult(intent, requestSpeech) }
-        catch (_: Exception) { status.text = "موتور تشخیص گفتار در گوشی در دسترس نیست." }
+        receiverRegistered=true
     }
 
-    @Deprecated("Legacy activity result used for broad Android compatibility")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == requestSpeech && resultCode == RESULT_OK) {
-            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-            status.text = if (spoken.isBlank()) "فرمانی دریافت نشد." else "فرمان دریافت‌شده: $spoken"
-            when {
-                spoken.contains("خانه") -> PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.HOME)
-                spoken.contains("برگشت") -> PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.BACK)
-                spoken.contains("اسکرول") && spoken.contains("پایین") -> PhonePilotAccessibilityService.scroll(false)
-                spoken.contains("اسکرول") && spoken.contains("بالا") -> PhonePilotAccessibilityService.scroll(true)
-                isAppLaunchCommand(spoken) -> {
-                    if (!launchAppBySpokenName(spoken)) status.append("\nبرنامه‌ای با این نام پیدا نشد.")
+    private fun button(label:String, action:()->Unit)=Button(this).apply { text=label; setOnClickListener { action() } }
+    private fun requestCapture() {
+        val manager=getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        startActivityForResult(manager.createScreenCaptureIntent(),requestCapture)
+    }
+    private fun stopCapture() {
+        startService(Intent(this,ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
+        preview.setImageDrawable(null); status.text="درخواست توقف مشاهده ارسال شد."
+    }
+    private fun voice() {
+        val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE,"fa-IR"); putExtra(RecognizerIntent.EXTRA_PROMPT,"فرمان را بگویید")
+        }
+        try { startActivityForResult(i,requestSpeech) } catch (_:Exception) { status.text="موتور تشخیص گفتار در دسترس نیست." }
+    }
+
+    @Deprecated("Legacy result API kept for broad Android compatibility")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode==requestCapture) {
+            if (resultCode==RESULT_OK && data!=null) {
+                val i=Intent(this,ScreenCaptureService::class.java).apply {
+                    putExtra(ScreenCaptureService.EXTRA_RESULT_CODE,resultCode)
+                    putExtra(ScreenCaptureService.EXTRA_RESULT_DATA,data)
                 }
-                else -> status.append("\nاین فرمان در نسخه فعلی پشتیبانی نمی‌شود.")
+                if (Build.VERSION.SDK_INT>=26) startForegroundService(i) else startService(i)
+                status.text="مجوز دریافت شد؛ مشاهده صفحه شروع می‌شود."
+            } else status.text="مجوز مشاهده صفحه داده نشد."
+            return
+        }
+        if (requestCode==requestSpeech && resultCode==RESULT_OK) {
+            val spoken=data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+            status.text=if (spoken.isBlank()) "فرمانی دریافت نشد." else "فرمان: $spoken"
+            when {
+                spoken.contains("خانه")->PhonePilotAccessibilityService.performGlobalAction(2)
+                spoken.contains("برگشت")->PhonePilotAccessibilityService.performGlobalAction(1)
+                spoken.contains("اسکرول") && spoken.contains("پایین")->PhonePilotAccessibilityService.scroll(false)
+                spoken.contains("اسکرول") && spoken.contains("بالا")->PhonePilotAccessibilityService.scroll(true)
+                isLaunchCommand(spoken)->if (!launchApp(spoken)) status.append("\nبرنامه پیدا نشد.")
+                else->status.append("\nاین فرمان در نسخه فعلی پشتیبانی نمی‌شود.")
             }
         }
     }
-
-    private fun isAppLaunchCommand(command: String): Boolean {
-        val c = normalize(command)
-        return listOf("بازکن", "اجراکن", "بروبه", "بازشود").any { c.contains(it) }
-    }
-
-    private fun launchAppBySpokenName(command: String): Boolean {
-        val c = normalize(command)
-        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = packageManager.queryIntentActivities(launchIntent, PackageManager.MATCH_ALL)
-        val aliases = mapOf(
-            "تلگرام" to listOf("telegram"),
-            "واتساپ" to listOf("whatsapp"),
-            "اینستاگرام" to listOf("instagram"),
-            "بله" to listOf("bale"),
-            "ایتا" to listOf("eitaa"),
-            "روبیکا" to listOf("rubika"),
-            "گپ" to listOf("gap"),
-            "سروش" to listOf("soroush")
-        )
-        val packageHints = aliases.entries.firstOrNull { c.contains(normalize(it.key)) }?.value.orEmpty()
-        val match = apps.firstOrNull { info ->
-            val label = normalize(info.loadLabel(packageManager).toString())
-            val pkg = info.activityInfo.packageName.lowercase(Locale.ROOT)
-            packageHints.any { pkg.contains(it) || label.contains(it) } ||
-                (label.length >= 3 && c.contains(label))
+    private fun isLaunchCommand(s:String)=listOf("بازکن","اجراکن","بروبه","بازشود").any { normalize(s).contains(it) }
+    private fun launchApp(command:String):Boolean {
+        val c=normalize(command)
+        val aliases=mapOf("تلگرام" to "telegram","واتساپ" to "whatsapp","اینستاگرام" to "instagram","بله" to "bale","ایتا" to "eitaa","روبیکا" to "rubika")
+        val hint=aliases.entries.firstOrNull { c.contains(normalize(it.key)) }?.value
+        val intent=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val app=packageManager.queryIntentActivities(intent,PackageManager.MATCH_ALL).firstOrNull { info ->
+            val label=normalize(info.loadLabel(packageManager).toString())
+            val pkg=info.activityInfo.packageName.lowercase(Locale.ROOT)
+            (hint!=null && (pkg.contains(hint)||label.contains(hint))) || (label.length>=3 && c.contains(label))
         } ?: return false
-        val launch = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return false
-        startActivity(launch)
-        status.append("\nبرنامه ${match.loadLabel(packageManager)} باز شد.")
-        return true
+        val launch=packageManager.getLaunchIntentForPackage(app.activityInfo.packageName) ?: return false
+        startActivity(launch); status.append("\nبرنامه ${app.loadLabel(packageManager)} باز شد."); return true
     }
-
-    private fun normalize(value: String): String = value
-        .lowercase(Locale.ROOT)
-        .replace('ي', 'ی')
-        .replace('ك', 'ک')
-        .replace("‌", "")
-        .replace(" ", "")
-        .replace("را", "")
-
+    private fun normalize(s:String)=s.lowercase(Locale.ROOT).replace('ي','ی').replace('ك','ک').replace("‌","").replace(" ","").replace("را","")
     private fun loadApps() {
         appList.removeAllViews()
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps: List<ResolveInfo> = packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
-            .sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale("fa")) }
-        apps.forEach { info ->
-            val button = Button(this).apply {
-                text = info.loadLabel(packageManager).toString()
-                setOnClickListener {
-                    val launch = packageManager.getLaunchIntentForPackage(info.activityInfo.packageName)
-                    if (launch != null) startActivity(launch)
-                    else Toast.makeText(this@MainActivity, "امکان اجرای این برنامه نیست", Toast.LENGTH_SHORT).show()
-                }
-            }
-            appList.addView(button)
-        }
-        if (apps.isEmpty()) appList.addView(TextView(this).apply { text = "برنامه‌ای پیدا نشد." })
+        val intent=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps:List<ResolveInfo>=packageManager.queryIntentActivities(intent,PackageManager.MATCH_ALL).sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale("fa")) }
+        apps.forEach { info -> appList.addView(button(info.loadLabel(packageManager).toString()) {
+            packageManager.getLaunchIntentForPackage(info.activityInfo.packageName)?.let { startActivity(it) }
+        }) }
+        if (apps.isEmpty()) appList.addView(TextView(this).apply { text="برنامه‌ای پیدا نشد." })
     }
-}
-
-private object AccessibilityServiceActions {
-    const val BACK = 1
-    const val HOME = 2
+    override fun onDestroy() { if(receiverRegistered) unregisterReceiver(frameReceiver); super.onDestroy() }
 }
