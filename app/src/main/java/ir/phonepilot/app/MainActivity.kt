@@ -13,6 +13,10 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
+import android.util.Base64
+import org.json.JSONObject
+import java.util.UUID
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -27,6 +31,11 @@ class MainActivity : Activity() {
     private val requestSpeech = 410
     private val requestCapture = 411
     private var receiverRegistered = false
+    private lateinit var relayUrl: EditText
+    private lateinit var deviceId: EditText
+    private lateinit var relayToken: EditText
+    private var relayClient: PhonePilotRelayClient? = null
+    private var lastFrameSentAt = 0L
 
     private val frameReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -34,6 +43,11 @@ class MainActivity : Activity() {
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
             preview.setImageBitmap(bitmap)
             status.text = "مشاهده صفحه فعال است؛ تصویر فقط در همین برنامه نمایش داده می‌شود."
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastFrameSentAt >= 1000) {
+                lastFrameSentAt = now
+                relayClient?.sendScreen(bytes)
+            }
         }
     }
 
@@ -43,6 +57,18 @@ class MainActivity : Activity() {
         root.addView(TextView(this).apply { text="PhonePilot"; textSize=28f; gravity=Gravity.CENTER })
         status = TextView(this).apply { text="مشاهده و کنترل فقط با اجازه شما انجام می‌شود."; textSize=14f; setPadding(0,10,0,10) }
         root.addView(status)
+        root.addView(TextView(this).apply { text="اتصال امن به سرور واسط (اطلاعات فقط تا زمان بستن برنامه در حافظه می‌ماند)"; textSize=16f; setPadding(0,8,0,4) })
+        relayUrl = EditText(this).apply { hint="آدرس سرور، مانند wss://relay.example.com"; setSingleLine(true) }
+        root.addView(relayUrl)
+        val savedDeviceId = getSharedPreferences("phonepilot_device", MODE_PRIVATE).getString("device_id", null)
+            ?: UUID.randomUUID().toString().replace("-", "").also { getSharedPreferences("phonepilot_device", MODE_PRIVATE).edit().putString("device_id", it).apply() }
+        deviceId = EditText(this).apply { hint="شناسه این گوشی"; setSingleLine(true); setText(savedDeviceId) }
+        root.addView(deviceId)
+        relayToken = EditText(this).apply { hint="توکن اتصال (در گوشی ذخیره نمی‌شود)"; setSingleLine(true); inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        root.addView(relayToken)
+        root.addView(button("اتصال امن گوشی") { connectRelay() })
+        root.addView(button("قطع اتصال سرور") { relayClient?.disconnect(); relayClient=null; status.text="اتصال سرور قطع شد." })
+        root.addView(button("ارسال وضعیت فعلی صفحه") { sendUiState() })
         root.addView(button("فعال‌سازی سرویس دسترس‌پذیری") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
         root.addView(button("شروع مشاهده صفحه گوشی") { requestCapture() })
         root.addView(button("توقف مشاهده صفحه") { stopCapture() })
@@ -78,6 +104,91 @@ class MainActivity : Activity() {
     }
 
     private fun button(label:String, action:()->Unit)=Button(this).apply { text=label; setOnClickListener { action() } }
+
+    private fun connectRelay() {
+        val url = relayUrl.text.toString().trim()
+        val id = deviceId.text.toString().trim()
+        val token = relayToken.text.toString()
+        try {
+            relayClient?.disconnect()
+            relayClient = PhonePilotRelayClient(
+                onMessage = { message -> runOnUiThread { handleRelayMessage(message) } },
+                onStatus = { value -> runOnUiThread { status.text = value } }
+            ).also { it.connect(url, id, token) }
+            status.text = "درخواست اتصال ارسال شد؛ منتظر پاسخ سرور..."
+            relayToken.text.clear()
+        } catch (e: Exception) {
+            relayClient = null
+            status.text = e.message ?: "اطلاعات اتصال معتبر نیست."
+        }
+    }
+
+    private fun sendUiState() {
+        val text = PhonePilotAccessibilityService.getScreenText()
+        snapshot.text = text
+        snapshot.visibility = View.VISIBLE
+        val sent = relayClient?.sendUiState(text) ?: false
+        status.text = if (sent) "وضعیت صفحه به سرور متصل ارسال شد." else "اتصال برقرار نیست یا ارسال انجام نشد."
+    }
+
+    private fun handleRelayMessage(message: JSONObject) {
+        when (message.optString("type")) {
+            "connected" -> {
+                status.text = "گوشی به سرور وصل شد؛ ارسال صفحه فقط در زمان فعال بودن مشاهده انجام می‌شود."
+                sendUiState()
+            }
+            "get_state" -> sendUiState()
+            "approval_required" -> showActionApproval(message)
+            "error" -> status.text = "خطای سرور: " + message.optString("error")
+        }
+    }
+
+    private fun showActionApproval(message: JSONObject) {
+        val requestId = message.optString("request_id")
+        val action = message.optJSONObject("action")
+        if (action == null || requestId.isBlank()) {
+            relayClient?.send(JSONObject().put("type","approval_result").put("request_id",requestId).put("approved",false).put("reason","invalid_request"))
+            return
+        }
+        val description = describeAction(action)
+        runOnUiThread {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("درخواست کنترل گوشی")
+                .setMessage("این عملیات از راه دور درخواست شده است:\n" + description + "\n\nفقط در صورت اطمینان تأیید کنید.")
+                .setNegativeButton("رد کردن") { _, _ ->
+                    relayClient?.send(JSONObject().put("type","approval_result").put("request_id",requestId).put("approved",false))
+                }
+                .setPositiveButton("تأیید و اجرا") { _, _ ->
+                    val ok = executeRemoteAction(action)
+                    relayClient?.send(JSONObject().put("type","action_result").put("request_id",requestId).put("success",ok))
+                    status.text = if (ok) "عملیات تأییدشده اجرا شد." else "عملیات پشتیبانی نمی‌شود یا اجرا نشد."
+                }.show()
+        }
+    }
+
+    private fun describeAction(action: JSONObject): String = when (action.optString("kind")) {
+        "back" -> "بازگشت به صفحه قبل"
+        "home" -> "رفتن به صفحه اصلی گوشی"
+        "tap" -> "لمس مختصات " + action.optDouble("x") + ", " + action.optDouble("y")
+        "swipe" -> "کشیدن صفحه"
+        "click_text" -> "انتخاب متن: " + action.optString("text")
+        "type_text" -> "وارد کردن متن: " + action.optString("text").take(160)
+        "launch_app" -> "باز کردن برنامه با شناسه " + action.optString("package_name")
+        else -> "عملیات ناشناخته: " + action.optString("kind")
+    }
+
+    private fun executeRemoteAction(action: JSONObject): Boolean = try {
+        when (action.optString("kind")) {
+            "back" -> PhonePilotAccessibilityService.perform(PhoneAction.Back)
+            "home" -> PhonePilotAccessibilityService.perform(PhoneAction.Home)
+            "tap" -> PhonePilotAccessibilityService.perform(PhoneAction.Tap(action.getDouble("x").toFloat(), action.getDouble("y").toFloat()))
+            "swipe" -> PhonePilotAccessibilityService.perform(PhoneAction.Swipe(action.getDouble("from_x").toFloat(), action.getDouble("from_y").toFloat(), action.getDouble("to_x").toFloat(), action.getDouble("to_y").toFloat(), action.optLong("duration_ms",350)))
+            "click_text" -> PhonePilotAccessibilityService.perform(PhoneAction.ClickText(action.getString("text")))
+            "type_text" -> PhonePilotAccessibilityService.perform(PhoneAction.TypeText(action.getString("text")))
+            "launch_app" -> PhonePilotAccessibilityService.perform(PhoneAction.LaunchApp(action.getString("package_name")))
+            else -> false
+        }
+    } catch (_: Exception) { false }
     private fun requestCapture() {
         val manager=getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         startActivityForResult(manager.createScreenCaptureIntent(),requestCapture)
@@ -145,5 +256,5 @@ class MainActivity : Activity() {
         }) }
         if (apps.isEmpty()) appList.addView(TextView(this).apply { text="برنامه‌ای پیدا نشد." })
     }
-    override fun onDestroy() { if(receiverRegistered) unregisterReceiver(frameReceiver); super.onDestroy() }
+    override fun onDestroy() { relayClient?.disconnect(); relayClient=null; if(receiverRegistered) unregisterReceiver(frameReceiver); super.onDestroy() }
 }
