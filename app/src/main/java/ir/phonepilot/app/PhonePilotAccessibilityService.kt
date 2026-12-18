@@ -64,6 +64,54 @@ class PhonePilotAccessibilityService : AccessibilityService() {
         return if (ok) "متن در کادر انتخاب‌شده نوشته شد؛ ارسال انجام نشده است." else "نوشتن در این کادر ممکن نیست."
     }
 
+    private fun dispatchAction(action: PhoneAction): PhoneActionResult {
+        return when (action) {
+            is PhoneAction.Tap -> dispatchSwipe(action.x, action.y, action.x, action.y, 60L)
+            is PhoneAction.Swipe -> dispatchSwipe(action.startX, action.startY, action.endX, action.endY, action.durationMs)
+            is PhoneAction.TapText -> {
+                val result = clickText(action.text)
+                PhoneActionResult(result.endsWith("کلیک شد."), result)
+            }
+            is PhoneAction.TypeText -> {
+                val result = typeText(action.text)
+                PhoneActionResult(result.startsWith("متن در کادر"), result)
+            }
+            is PhoneAction.LaunchApp -> {
+                val launch = packageManager.getLaunchIntentForPackage(action.packageName)
+                if (launch == null) PhoneActionResult(false, "برنامه نصب نیست یا قابل اجرا نیست.")
+                else {
+                    launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(launch)
+                    PhoneActionResult(true, "درخواست بازکردن برنامه اجرا شد.")
+                }
+            }
+            PhoneAction.Back -> PhoneActionResult(performGlobalAction(GLOBAL_ACTION_BACK), "درخواست برگشت اجرا شد.")
+            PhoneAction.Home -> PhoneActionResult(performGlobalAction(GLOBAL_ACTION_HOME), "درخواست رفتن به خانه اجرا شد.")
+            PhoneAction.ScrollForward -> {
+                val ok = rootInActiveWindow?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true
+                PhoneActionResult(ok, if (ok) "صفحه به پایین پیمایش شد." else "اسکرول مستقیم ممکن نبود.")
+            }
+            PhoneAction.ScrollBackward -> {
+                val ok = rootInActiveWindow?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) == true
+                PhoneActionResult(ok, if (ok) "صفحه به بالا پیمایش شد." else "اسکرول مستقیم ممکن نبود.")
+            }
+        }
+    }
+
+    private fun dispatchSwipe(startX: Float, startY: Float, endX: Float, endY: Float, durationMs: Long): PhoneActionResult {
+        val width = resources.displayMetrics.widthPixels.toFloat()
+        val height = resources.displayMetrics.heightPixels.toFloat()
+        val points = listOf(startX, startY, endX, endY)
+        if (points.any { !it.isFinite() } || startX !in 0f..width || endX !in 0f..width || startY !in 0f..height || endY !in 0f..height) {
+            return PhoneActionResult(false, "مختصات لمس خارج از محدوده صفحه است.")
+        }
+        val path = Path().apply { moveTo(startX, startY); lineTo(endX, endY) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(60L, 1500L))
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val accepted = dispatchGesture(gesture, null, null)
+        return PhoneActionResult(accepted, if (accepted) "حرکت لمسی به سیستم سپرده شد." else "سیستم حرکت لمسی را نپذیرفت.")
+    }
+
     private fun runCommand(raw: String): String {
         val command = raw.trim()
         return when {
@@ -99,6 +147,9 @@ class PhonePilotAccessibilityService : AccessibilityService() {
             val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 350)).build()
             service.dispatchGesture(gesture, null, null)
         }
+        fun performAction(action: PhoneAction): PhoneActionResult =
+            instance?.get()?.dispatchAction(action) ?: PhoneActionResult(false, "سرویس کنترل فعال نیست؛ ابتدا دسترس‌پذیری PhonePilot را فعال کن.")
+
         fun executeCommand(command: String): String =
             instance?.get()?.runCommand(command) ?: "سرویس کنترل فعال نیست؛ ابتدا دسترس‌پذیری PhonePilot را فعال کن."
     }
