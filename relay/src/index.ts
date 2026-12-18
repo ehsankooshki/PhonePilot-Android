@@ -168,8 +168,11 @@ export class PhonePilotRelay extends DurableObject<Env> {
     if (role === "controller") {
       const ticket = url.searchParams.get("ticket") || "";
       const key = "ticket:" + ticket;
-      const expires = await this.ctx.storage.get<number>(key);
-      await this.ctx.storage.delete(key);
+      const expires = await this.ctx.storage.transaction(async txn => {
+        const value = await txn.get<number>(key);
+        await txn.delete(key);
+        return value;
+      });
       if (typeof expires !== "number" || expires <= Date.now()) return json({ error: "invalid_or_expired_ticket" }, 401);
     }
     const pair = new WebSocketPair();
