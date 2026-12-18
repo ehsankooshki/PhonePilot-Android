@@ -85,7 +85,21 @@ export class PhonePilotRelay extends DurableObject<Env> {
       this.controller = server;
     }
 
+    let windowStartedAt = Date.now();
+    let messagesInWindow = 0;
+    let lastScreenAt = 0;
     server.addEventListener("message", (event) => {
+      const now = Date.now();
+      if (now - windowStartedAt >= 60_000) {
+        windowStartedAt = now;
+        messagesInWindow = 0;
+      }
+      messagesInWindow++;
+      const messageLimit = role === "phone" ? 75 : 30;
+      if (messagesInWindow > messageLimit) {
+        this.closeSocket(server, 4429, "rate_limited");
+        return;
+      }
       if (typeof event.data !== "string" || event.data.length > 1_500_000) {
         this.closeSocket(server, 1009, "message_too_large");
         return;
@@ -97,7 +111,9 @@ export class PhonePilotRelay extends DurableObject<Env> {
       if (role === "phone") {
         if (message.type === "screen" &&
             message.encoding === "base64" && message.mime === "image/jpeg" &&
-            typeof message.data === "string" && message.data.length <= 1_200_000) {
+            typeof message.data === "string" && message.data.length <= 1_200_000 &&
+            now - lastScreenAt >= 750) {
+          lastScreenAt = now;
           this.send(this.controller, { ...message, source: "phone" });
         } else if (message.type === "ui_state" &&
             typeof message.text === "string" && message.text.length <= 30_000) {
