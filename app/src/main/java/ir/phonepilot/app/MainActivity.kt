@@ -139,7 +139,7 @@ class MainActivity : Activity() {
     private fun loadApps() {
         appList.removeAllViews()
         val intent=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps: List<ResolveInfo> =packageManager.queryIntentActivities(intent,PackageManager.MATCH_ALL).sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale("fa")) }
+        val apps: List<ResolveInfo> = packageManager.queryIntentActivities(intent,PackageManager.MATCH_ALL).sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale("fa")) }
         apps.forEach { info -> appList.addView(button(info.loadLabel(packageManager).toString()) {
             packageManager.getLaunchIntentForPackage(info.activityInfo.packageName)?.let { startActivity(it) }
         }) }
