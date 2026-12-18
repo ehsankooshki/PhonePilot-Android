@@ -22,7 +22,7 @@ Controller messages accepted: `get_state`, `request_action`.
 ## Local checks
 
 ```sh
-npm install
+npm install --no-audit --no-fund
 npm run typecheck
 npm run dev
 ```
