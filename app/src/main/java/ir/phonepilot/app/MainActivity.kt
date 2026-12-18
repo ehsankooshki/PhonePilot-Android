@@ -194,8 +194,10 @@ class MainActivity : Activity() {
         startActivityForResult(manager.createScreenCaptureIntent(),requestCapture)
     }
     private fun stopCapture() {
+        relayClient?.disconnect()
+        relayClient = null
         startService(Intent(this,ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
-        preview.setImageDrawable(null); status.text="درخواست توقف مشاهده ارسال شد."
+        preview.setImageDrawable(null); status.text="مشاهده صفحه و اتصال راه دور متوقف شد."
     }
     private fun voice() {
         val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
