@@ -68,7 +68,7 @@ class MainActivity : Activity() {
         relayToken = EditText(this).apply { hint="توکن اتصال (در گوشی ذخیره نمی‌شود)"; setSingleLine(true); inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
         root.addView(relayToken)
         root.addView(button("اتصال امن گوشی") { connectRelay() })
-        root.addView(button("قطع اتصال سرور") { relayClient?.disconnect(); relayClient=null; status.text="اتصال سرور قطع شد." })
+        root.addView(button("قطع اتصال سرور") { relayClient?.close(); relayClient=null; status.text="اتصال سرور قطع شد." })
         root.addView(button("ارسال وضعیت فعلی صفحه") { sendUiState() })
         root.addView(button("فعال‌سازی سرویس دسترس‌پذیری") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
         root.addView(button("شروع مشاهده صفحه گوشی") { requestCapture() })
@@ -111,7 +111,7 @@ class MainActivity : Activity() {
         val id = deviceId.text.toString().trim()
         val token = relayToken.text.toString()
         try {
-            relayClient?.disconnect()
+            relayClient?.close()
             relayClient = PhonePilotRelayClient(
                 onMessage = { message -> runOnUiThread { handleRelayMessage(message) } },
                 onStatus = { value -> runOnUiThread { status.text = value } }
@@ -219,7 +219,7 @@ class MainActivity : Activity() {
         startActivityForResult(manager.createScreenCaptureIntent(),requestCapture)
     }
     private fun stopCapture() {
-        relayClient?.disconnect()
+        relayClient?.close()
         relayClient = null
         startService(Intent(this,ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
         preview.setImageDrawable(null); status.text="مشاهده صفحه و اتصال راه دور متوقف شد."
@@ -283,5 +283,5 @@ class MainActivity : Activity() {
         }) }
         if (apps.isEmpty()) appList.addView(TextView(this).apply { text="برنامه‌ای پیدا نشد." })
     }
-    override fun onDestroy() { relayClient?.disconnect(); relayClient=null; if(receiverRegistered) unregisterReceiver(frameReceiver); super.onDestroy() }
+    override fun onDestroy() { relayClient?.close(); relayClient=null; if(receiverRegistered) unregisterReceiver(frameReceiver); super.onDestroy() }
 }
