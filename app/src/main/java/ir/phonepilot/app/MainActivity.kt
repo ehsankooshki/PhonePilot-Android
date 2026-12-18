@@ -100,7 +100,7 @@ class MainActivity : Activity() {
 
     private fun isAppLaunchCommand(command: String): Boolean {
         val c = normalize(command)
-        return listOf("بازکن", "اجراکن", "بروبه", "بازشود").any { c.contains(it) }
+        return listOf("بازکن", "بازکردن", "بازکنید", "اجراکن", "اجراکردن", "اجراکنید", "بروبه", "بازشود").any { c.contains(it) }
     }
 
     private fun launchAppBySpokenName(command: String): Boolean {
@@ -137,6 +137,7 @@ class MainActivity : Activity() {
         .replace("‌", "")
         .replace(" ", "")
         .replace("را", "")
+        .replace("رو", "")
 
     private fun loadApps() {
         appList.removeAllViews()
