@@ -142,6 +142,13 @@ class PhonePilotRelayClient(
         retryAttempt = 0
     }
 
+    /** Permanently release retry resources when the owning Activity discards this client. */
+    @Synchronized
+    fun close() {
+        disconnect()
+        scheduler.shutdownNow()
+    }
+
     private fun clearCredentials() {
         token = null
         baseUrl = null
