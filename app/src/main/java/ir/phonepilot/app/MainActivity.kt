@@ -32,6 +32,17 @@ class MainActivity : Activity() {
         }
         root.addView(title)
         root.addView(status)
+        val commandInput = EditText(this).apply {
+            hint = "فرمان: بخوان / روی جستجو بزن / بنویس سلام"
+            textSize = 15f
+            setSingleLine(false)
+        }
+        root.addView(commandInput, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(actionButton("اجرای فرمان روی صفحه فعلی") {
+            val command = commandInput.text?.toString().orEmpty().trim()
+            if (command.isBlank()) status.text = "ابتدا فرمان را وارد کن."
+            else status.text = PhonePilotAccessibilityService.executeCommand(command)
+        })
         root.addView(actionButton("فعال‌سازی سرویس دسترس‌پذیری") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
         root.addView(actionButton("فرمان صوتی فارسی") { startVoiceCommand() })
         root.addView(actionButton("خانه") { PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.HOME) })
@@ -75,21 +86,39 @@ class MainActivity : Activity() {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
             status.text = if (spoken.isBlank()) "فرمانی دریافت نشد." else "فرمان دریافت‌شده: $spoken"
             when {
-                spoken.contains("خانه") -> PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.HOME)
-                spoken.contains("برگشت") -> PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.BACK)
-                spoken.contains("اسکرول") && spoken.contains("پایین") -> PhonePilotAccessibilityService.scroll(false)
-                spoken.contains("اسکرول") && spoken.contains("بالا") -> PhonePilotAccessibilityService.scroll(true)
-                isAppLaunchCommand(spoken) -> {
-                    if (!launchAppBySpokenName(spoken)) status.append("\nبرنامه‌ای با این نام پیدا نشد.")
+                normalize(spoken).contains("خانه") -> {
+                    PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.HOME)
+                    status.append("\nبه صفحه خانه برگشت.")
                 }
-                else -> status.append("\nاین فرمان در نسخه فعلی پشتیبانی نمی‌شود.")
+                normalize(spoken).contains("برگشت") -> {
+                    PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.BACK)
+                    status.append("\nیک مرحله برگشت.")
+                }
+                normalize(spoken).contains("اسکرولپایین") || normalize(spoken).contains("پایینبرو") ->
+                    status.append("\n" + PhonePilotAccessibilityService.executeCommand("اسکرول پایین"))
+                normalize(spoken).contains("اسکرولبالا") || normalize(spoken).contains("بالابرو") ->
+                    status.append("\n" + PhonePilotAccessibilityService.executeCommand("اسکرول بالا"))
+                normalize(spoken).contains("بخوان") || normalize(spoken).contains("متنصفحه") ->
+                    status.append("\n" + PhonePilotAccessibilityService.executeCommand("بخوان"))
+                normalize(spoken).startsWith("روی") && normalize(spoken).endsWith("بزن") -> {
+                    val target = spoken.trim().removePrefix("روی").removeSuffix("بزن").trim()
+                    status.append("\n" + PhonePilotAccessibilityService.executeCommand("روی $target بزن"))
+                }
+                normalize(spoken).startsWith("بنویس") -> {
+                    val value = spoken.trim().substringAfter("بنویس", "").trim()
+                    status.append("\n" + PhonePilotAccessibilityService.executeCommand("بنویس $value"))
+                }
+                isAppLaunchCommand(spoken) -> {
+                    if (!launchAppBySpokenName(spoken)) status.append("\nبرنامه‌ای با این نام پیدا نشد؛ نام برنامه را در فهرست پایین بررسی کن.")
+                }
+                else -> status.append("\nاین فرمان هنوز پشتیبانی نمی‌شود. نمونه‌ها: «تلگرام رو باز کن»، «بخوان»، «روی جستجو بزن»، «بنویس سلام».")
             }
         }
     }
 
     private fun isAppLaunchCommand(command: String): Boolean {
         val c = normalize(command)
-        return listOf("بازکن", "اجراکن", "بروبه", "بازشود").any { c.contains(it) }
+        return listOf("بازکن", "بازکردن", "بازکنید", "اجراکن", "اجراکردن", "اجراکنید", "بروبه", "بازشود").any { c.contains(it) }
     }
 
     private fun launchAppBySpokenName(command: String): Boolean {
@@ -126,6 +155,7 @@ class MainActivity : Activity() {
         .replace("‌", "")
         .replace(" ", "")
         .replace("را", "")
+        .replace("رو", "")
 
     private fun loadApps() {
         appList.removeAllViews()
