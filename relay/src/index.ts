@@ -138,7 +138,7 @@ export default {
       return env.PHONEPILOT_RELAY.get(id).fetch("https://internal/issue-ticket", { method: "POST" });
     }
     if (url.pathname !== "/v1/connect" || request.method !== "GET") return json({ error: "not_found" }, 404);
-    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return json({ error: "websocket_required" }, 426 });
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return json({ error: "websocket_required" }, 426);
 
     const deviceId = url.searchParams.get("device");
     const role = url.searchParams.get("role");
