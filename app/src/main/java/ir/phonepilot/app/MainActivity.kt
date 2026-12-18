@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var relayToken: EditText
     private var relayClient: PhonePilotRelayClient? = null
     private var lastFrameSentAt = 0L
+    private val pendingRemoteRequests = mutableSetOf<String>()
 
     private val frameReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -146,8 +147,8 @@ class MainActivity : Activity() {
     private fun showActionApproval(message: JSONObject) {
         val requestId = message.optString("request_id")
         val action = message.optJSONObject("action")
-        if (action == null || requestId.isBlank()) {
-            relayClient?.send(JSONObject().put("type","approval_result").put("request_id",requestId).put("approved",false).put("reason","invalid_request"))
+        if (action == null || !requestId.matches(Regex("[A-Za-z0-9_-]{8,80}")) || !isRemoteActionSafe(action) || !pendingRemoteRequests.add(requestId)) {
+            relayClient?.send(JSONObject().put("type","approval_result").put("request_id",requestId.take(80)).put("approved",false).put("reason","invalid_or_duplicate_request"))
             return
         }
         val description = describeAction(action)
@@ -156,12 +157,18 @@ class MainActivity : Activity() {
                 .setTitle("درخواست کنترل گوشی")
                 .setMessage("این عملیات از راه دور درخواست شده است:\n" + description + "\n\nفقط در صورت اطمینان تأیید کنید.")
                 .setNegativeButton("رد کردن") { _, _ ->
+                    pendingRemoteRequests.remove(requestId)
                     relayClient?.send(JSONObject().put("type","approval_result").put("request_id",requestId).put("approved",false))
                 }
                 .setPositiveButton("تأیید و اجرا") { _, _ ->
+                    pendingRemoteRequests.remove(requestId)
                     val ok = executeRemoteAction(action)
                     relayClient?.send(JSONObject().put("type","action_result").put("request_id",requestId).put("success",ok))
                     status.text = if (ok) "عملیات تأییدشده اجرا شد." else "عملیات پشتیبانی نمی‌شود یا اجرا نشد."
+                }
+                .setOnCancelListener {
+                    pendingRemoteRequests.remove(requestId)
+                    relayClient?.send(JSONObject().put("type","approval_result").put("request_id",requestId).put("approved",false))
                 }.show()
         }
     }
@@ -172,9 +179,27 @@ class MainActivity : Activity() {
         "tap" -> "لمس مختصات " + action.optDouble("x") + ", " + action.optDouble("y")
         "swipe" -> "کشیدن صفحه"
         "click_text" -> "انتخاب متن: " + action.optString("text")
-        "type_text" -> "وارد کردن متن: " + action.optString("text").take(160)
+        "type_text" -> "وارد کردن متن: " + action.optString("text")
         "launch_app" -> "باز کردن برنامه با شناسه " + action.optString("package_name")
         else -> "عملیات ناشناخته: " + action.optString("kind")
+    }
+
+    private fun isRemoteActionSafe(action: JSONObject): Boolean {
+        val metrics = resources.displayMetrics
+        fun validPoint(x: Double, y: Double) =
+            x.isFinite() && y.isFinite() && x >= 0.0 && y >= 0.0 &&
+                x < metrics.widthPixels.toDouble() && y < metrics.heightPixels.toDouble()
+        return when (action.optString("kind")) {
+            "back", "home" -> true
+            "tap" -> action.has("x") && action.has("y") && validPoint(action.optDouble("x", Double.NaN), action.optDouble("y", Double.NaN))
+            "swipe" -> validPoint(action.optDouble("from_x", Double.NaN), action.optDouble("from_y", Double.NaN)) &&
+                validPoint(action.optDouble("to_x", Double.NaN), action.optDouble("to_y", Double.NaN)) &&
+                action.optLong("duration_ms", 350L) in 80L..2000L
+            "type_text" -> action.optString("text").isNotEmpty() && action.optString("text").length <= 500
+            "click_text" -> action.optString("text").isNotBlank() && action.optString("text").length <= 120
+            "launch_app" -> action.optString("package_name").matches(Regex("[A-Za-z0-9_.]{3,200}"))
+            else -> false
+        }
     }
 
     private fun executeRemoteAction(action: JSONObject): Boolean = try {
