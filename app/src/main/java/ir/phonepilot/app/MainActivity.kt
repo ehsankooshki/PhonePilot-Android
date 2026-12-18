@@ -42,7 +42,7 @@ class MainActivity : Activity() {
             val bytes = intent?.getByteArrayExtra(ScreenCaptureService.EXTRA_FRAME) ?: return
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
             preview.setImageBitmap(bitmap)
-            status.text = "مشاهده صفحه فعال است؛ تصویر فقط در همین برنامه نمایش داده می‌شود."
+            status.text = if (relayClient == null) "مشاهده صفحه فعال است؛ تصویر فقط محلی نمایش داده می‌شود." else "مشاهده صفحه فعال است؛ ارسال تصویر به اتصال امن فعال است."
             val now = SystemClock.elapsedRealtime()
             if (now - lastFrameSentAt >= 1000) {
                 lastFrameSentAt = now
