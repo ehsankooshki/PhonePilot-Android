@@ -2,16 +2,17 @@ import { DurableObject } from "cloudflare:workers";
 
 interface Env {
   PHONEPILOT_RELAY: DurableObjectNamespace<PhonePilotRelay>;
-  PHONEPILOT_SHARED_TOKEN: string;
+  PHONEPILOT_PHONE_TOKEN: string;
+  PHONEPILOT_CONTROLLER_TOKEN: string;
 }
 
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 
-function authorized(request: Request, env: Env): boolean {
+function authorized(request: Request, expected: string | undefined): boolean {
   const value = request.headers.get("authorization") || "";
   const supplied = value.startsWith("Bearer ") ? value.slice(7) : "";
-  return supplied.length > 0 && supplied === env.PHONEPILOT_SHARED_TOKEN;
+  return !!expected && supplied.length > 0 && supplied === expected;
 }
 
 export default {
@@ -20,7 +21,6 @@ export default {
     if (url.pathname === "/health" && request.method === "GET") {
       return json({ service: "phonepilot-relay", status: "ok", protocol: 1, mode: "ephemeral-readonly-until-approved" });
     }
-    if (!authorized(request, env)) return json({ error: "unauthorized" }, 401);
     if (url.pathname !== "/v1/connect" || request.method !== "GET") return json({ error: "not_found" }, 404);
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return json({ error: "websocket_required" }, 426);
 
@@ -28,6 +28,8 @@ export default {
     const role = url.searchParams.get("role");
     if (!deviceId || !/^[a-zA-Z0-9_-]{8,80}$/.test(deviceId)) return json({ error: "invalid_device_id" }, 400);
     if (role !== "phone" && role !== "controller") return json({ error: "invalid_role" }, 400);
+    const expectedToken = role === "phone" ? env.PHONEPILOT_PHONE_TOKEN : env.PHONEPILOT_CONTROLLER_TOKEN;
+    if (!authorized(request, expectedToken)) return json({ error: "unauthorized" }, 401);
     const id = env.PHONEPILOT_RELAY.idFromName(deviceId);
     return env.PHONEPILOT_RELAY.get(id).fetch(request);
   }
