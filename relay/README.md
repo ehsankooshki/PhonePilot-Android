@@ -11,6 +11,7 @@ A minimal, ephemeral WebSocket relay between one PhonePilot Android device and a
 - Only one phone and one controller connection are supported per device ID. Reconnecting replaces the previous socket.
 - The Android relay client retries transient disconnects with exponential backoff (2 seconds up to 60 seconds); explicit disconnect, stopping screen capture, or closing the activity cancels retries and clears the in-memory token. Authentication failures do not retry.
 - Relay payloads are type-checked and size-limited. Controller actions are restricted to the supported action schema, and the Android app independently checks bounds and text lengths before showing a local approval dialog.
+- Per-connection message limits are 75/minute for the phone and 30/minute for the controller; screen frames are additionally throttled to at most one every 750 ms. Rate-limit closures require a fresh manual connection.
 - The Android app now has a foreground-session WebSocket client. Pairing is manual: enter the Worker URL, device ID, and phone-only token. The token is held in memory and cleared from the input after connect is initiated.
 
 ## Routes
