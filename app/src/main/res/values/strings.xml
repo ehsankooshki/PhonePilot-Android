@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">PhonePilot</string>
-    <string name="accessibility_description">اجرای فرمان‌های دستی و تأییدشده کاربر مانند خانه، برگشت، اسکرول و تایپ.</string>
+    <string name="accessibility_description">فقط اجرای فرمان‌های دستی کاربر مانند خانه، برگشت و حرکت صفحه. این سرویس محتوای صفحه را نمی‌خواند یا ضبط و ارسال نمی‌کند.</string>
 </resources>
