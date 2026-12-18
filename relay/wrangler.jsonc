@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "phonepilot-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-18",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [
+      { "name": "PHONEPILOT_RELAY", "class_name": "PhonePilotRelay" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["PhonePilotRelay"] }
+  ],
+  "observability": { "enabled": true, "head_sampling_rate": 0.1, "logs": { "enabled": true, "persist": false, "invocation_logs": false }, "traces": { "enabled": false, "persist": false } }
+}
