@@ -1,7 +1,7 @@
 name: Android debug APK
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "feature/**" ]
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,3 +26,4 @@ jobs:
           name: PhonePilot-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
