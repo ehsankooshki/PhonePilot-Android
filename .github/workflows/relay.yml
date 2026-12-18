@@ -10,6 +10,9 @@ on:
       - "relay/**"
       - ".github/workflows/relay.yml"
   workflow_dispatch:
+concurrency:
+  group: phonepilot-relay-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
