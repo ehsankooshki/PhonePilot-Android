@@ -24,11 +24,7 @@ class MainActivity : Activity() {
             setPadding(24, 28, 24, 24)
             layoutParams = ViewGroup.LayoutParams(-1, -1)
         }
-        val title = TextView(this).apply {
-            text = "PhonePilot"
-            textSize = 28f
-            gravity = Gravity.CENTER
-        }
+        val title = TextView(this).apply { text = "PhonePilot"; textSize = 28f; gravity = Gravity.CENTER }
         status = TextView(this).apply {
             text = "کنترل گوشی فقط با اجازه و تأیید شما انجام می‌شود."
             textSize = 14f
@@ -36,27 +32,21 @@ class MainActivity : Activity() {
         }
         root.addView(title)
         root.addView(status)
-        root.addView(actionButton("فعال‌سازی سرویس دسترس‌پذیری") {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        })
+        root.addView(actionButton("فعال‌سازی سرویس دسترس‌پذیری") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
         root.addView(actionButton("فرمان صوتی فارسی") { startVoiceCommand() })
-        root.addView(actionButton("خانه") { PhonePilotAccessibilityService.performGlobalAction(1) })
-        root.addView(actionButton("برگشت") { PhonePilotAccessibilityService.performGlobalAction(2) })
+        root.addView(actionButton("خانه") { PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.HOME) })
+        root.addView(actionButton("برگشت") { PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.BACK) })
         root.addView(actionButton("اسکرول پایین") { PhonePilotAccessibilityService.scroll(false) })
         root.addView(actionButton("اسکرول بالا") { PhonePilotAccessibilityService.scroll(true) })
         root.addView(actionButton("توقف اضطراری سرویس") {
-            AlertDialog.Builder(this)
+            android.app.AlertDialog.Builder(this)
                 .setTitle("توقف PhonePilot")
                 .setMessage("سرویس کنترل خاموش شود؟ برای فعال‌سازی مجدد باید به تنظیمات دسترس‌پذیری برگردید.")
                 .setNegativeButton("انصراف", null)
                 .setPositiveButton("توقف") { _, _ -> PhonePilotAccessibilityService.stop(); status.text = "درخواست توقف سرویس ارسال شد." }
                 .show()
         })
-        root.addView(TextView(this).apply {
-            text = "برنامه‌های نصب‌شده"
-            textSize = 19f
-            setPadding(0, 18, 0, 8)
-        })
+        root.addView(TextView(this).apply { text = "برنامه‌های نصب‌شده"; textSize = 19f; setPadding(0, 18, 0, 8) })
         val scroll = ScrollView(this)
         appList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(appList)
@@ -85,9 +75,9 @@ class MainActivity : Activity() {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
             status.text = if (spoken.isBlank()) "فرمانی دریافت نشد." else "فرمان دریافت‌شده: $spoken"
             when {
-                spoken.contains("خانه") -> PhonePilotAccessibilityService.performGlobalAction(1)
-                spoken.contains("برگشت") -> PhonePilotAccessibilityService.performGlobalAction(2)
-                spoken.contains("اسکرول") && (spoken.contains("پایین") || spoken.contains("پایین‌تر")) -> PhonePilotAccessibilityService.scroll(false)
+                spoken.contains("خانه") -> PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.HOME)
+                spoken.contains("برگشت") -> PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.BACK)
+                spoken.contains("اسکرول") && spoken.contains("پایین") -> PhonePilotAccessibilityService.scroll(false)
                 spoken.contains("اسکرول") && spoken.contains("بالا") -> PhonePilotAccessibilityService.scroll(true)
                 else -> status.append("\nاین فرمان در نسخه فعلی پشتیبانی نمی‌شود.")
             }
@@ -100,9 +90,8 @@ class MainActivity : Activity() {
         val apps: List<ResolveInfo> = packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
             .sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale("fa")) }
         apps.forEach { info ->
-            val label = info.loadLabel(packageManager).toString()
             val button = Button(this).apply {
-                text = label
+                text = info.loadLabel(packageManager).toString()
                 setOnClickListener {
                     val launch = packageManager.getLaunchIntentForPackage(info.activityInfo.packageName)
                     if (launch != null) startActivity(launch)
@@ -113,4 +102,9 @@ class MainActivity : Activity() {
         }
         if (apps.isEmpty()) appList.addView(TextView(this).apply { text = "برنامه‌ای پیدا نشد." })
     }
+}
+
+private object AccessibilityServiceActions {
+    const val BACK = 1
+    const val HOME = 2
 }
