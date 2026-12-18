@@ -32,6 +32,17 @@ class MainActivity : Activity() {
         }
         root.addView(title)
         root.addView(status)
+        val commandInput = EditText(this).apply {
+            hint = "فرمان: بخوان / روی جستجو بزن / بنویس سلام"
+            textSize = 15f
+            setSingleLine(false)
+        }
+        root.addView(commandInput, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(actionButton("اجرای فرمان روی صفحه فعلی") {
+            val command = commandInput.text?.toString().orEmpty().trim()
+            if (command.isBlank()) status.text = "ابتدا فرمان را وارد کن."
+            else status.text = PhonePilotAccessibilityService.executeCommand(command)
+        })
         root.addView(actionButton("فعال‌سازی سرویس دسترس‌پذیری") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
         root.addView(actionButton("فرمان صوتی فارسی") { startVoiceCommand() })
         root.addView(actionButton("خانه") { PhonePilotAccessibilityService.performGlobalAction(AccessibilityServiceActions.HOME) })
