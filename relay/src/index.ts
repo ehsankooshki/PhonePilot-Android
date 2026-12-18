@@ -9,6 +9,36 @@ interface Env {
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 
+function validRequestId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(value);
+}
+
+function validAction(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const action = value as Record<string, unknown>;
+  const point = (x: unknown, y: unknown) =>
+    typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 10000 &&
+    typeof y === "number" && Number.isFinite(y) && y >= 0 && y <= 10000;
+  switch (action.kind) {
+    case "back":
+    case "home":
+      return true;
+    case "tap":
+      return point(action.x, action.y);
+    case "swipe":
+      return point(action.from_x, action.from_y) && point(action.to_x, action.to_y) &&
+        (action.duration_ms === undefined || (typeof action.duration_ms === "number" && Number.isInteger(action.duration_ms) && action.duration_ms >= 80 && action.duration_ms <= 2000));
+    case "type_text":
+      return typeof action.text === "string" && action.text.length > 0 && action.text.length <= 500;
+    case "click_text":
+      return typeof action.text === "string" && action.text.trim().length > 0 && action.text.length <= 120;
+    case "launch_app":
+      return typeof action.package_name === "string" && /^[A-Za-z0-9_.]{3,200}$/.test(action.package_name);
+    default:
+      return false;
+  }
+}
+
 function authorized(request: Request, expected: string | undefined): boolean {
   const value = request.headers.get("authorization") || "";
   const supplied = value.startsWith("Bearer ") ? value.slice(7) : "";
@@ -65,19 +95,28 @@ export class PhonePilotRelay extends DurableObject<Env> {
       catch { server.send(JSON.stringify({ type: "error", error: "invalid_json" })); return; }
 
       if (role === "phone") {
-        if (message.type === "screen" || message.type === "ui_state" || message.type === "action_result" || message.type === "approval_result") {
+        if (message.type === "screen" &&
+            message.encoding === "base64" && message.mime === "image/jpeg" &&
+            typeof message.data === "string" && message.data.length <= 1_200_000) {
+          this.send(this.controller, { ...message, source: "phone" });
+        } else if (message.type === "ui_state" &&
+            typeof message.text === "string" && message.text.length <= 30_000) {
+          this.send(this.controller, { ...message, source: "phone" });
+        } else if ((message.type === "action_result" || message.type === "approval_result") &&
+            validRequestId(message.request_id)) {
           this.send(this.controller, { ...message, source: "phone" });
         } else {
-          server.send(JSON.stringify({ type: "error", error: "unsupported_phone_message" }));
+          server.send(JSON.stringify({ type: "error", error: "invalid_or_unsupported_phone_message" }));
         }
       } else {
-        if (message.type === "get_state") {
+        if (message.type === "get_state" && validRequestId(message.request_id)) {
           this.send(this.phone, { type: "get_state", request_id: message.request_id });
-        } else if (message.type === "request_action") {
+        } else if (message.type === "request_action" &&
+            validRequestId(message.request_id) && validAction(message.action)) {
           // The phone app must show a local approval prompt before executing any action.
           this.send(this.phone, { type: "approval_required", request_id: message.request_id, action: message.action });
         } else {
-          server.send(JSON.stringify({ type: "error", error: "unsupported_controller_message" }));
+          server.send(JSON.stringify({ type: "error", error: "invalid_or_unsupported_controller_message" }));
         }
       }
     });
