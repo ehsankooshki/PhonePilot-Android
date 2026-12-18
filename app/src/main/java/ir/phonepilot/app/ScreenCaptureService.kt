@@ -22,7 +22,7 @@ import android.os.IBinder
 import android.view.WindowManager
 import java.io.ByteArrayOutputStream
 
-/** User-consented foreground capture. Frames are previewed locally, never persisted or uploaded. */
+/** User-consented foreground capture. Frames are previewed locally and forwarded only during an explicit authenticated relay session. */
 class ScreenCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
