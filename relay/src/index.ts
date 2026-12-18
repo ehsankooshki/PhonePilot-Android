@@ -154,25 +154,23 @@ export default {
 export class PhonePilotRelay extends DurableObject<Env> {
   private phone?: WebSocket;
   private controller?: WebSocket;
-  private tickets = new Map<string, number>();
-
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/issue-ticket" && request.method === "POST") {
       const now = Date.now();
-      for (const [ticket, expires] of this.tickets) if (expires <= now) this.tickets.delete(ticket);
       const bytes = crypto.getRandomValues(new Uint8Array(32));
       const ticket = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
-      this.tickets.set(ticket, now + 60_000);
+      await this.ctx.storage.put("ticket:" + ticket, now + 60_000);
       return json({ ticket, expires_in: 60 });
     }
     const role = url.searchParams.get("role");
     if (role !== "phone" && role !== "controller") return json({ error: "invalid_role" }, 400);
     if (role === "controller") {
       const ticket = url.searchParams.get("ticket") || "";
-      const expires = this.tickets.get(ticket);
-      this.tickets.delete(ticket);
-      if (!expires || expires <= Date.now()) return json({ error: "invalid_or_expired_ticket" }, 401);
+      const key = "ticket:" + ticket;
+      const expires = await this.ctx.storage.get<number>(key);
+      await this.ctx.storage.delete(key);
+      if (typeof expires !== "number" || expires <= Date.now()) return json({ error: "invalid_or_expired_ticket" }, 401);
     }
     const pair = new WebSocketPair();
     const client = pair[0];
