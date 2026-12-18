@@ -1,0 +1,104 @@
+import { DurableObject } from "cloudflare:workers";
+
+interface Env {
+  PHONEPILOT_RELAY: DurableObjectNamespace<PhonePilotRelay>;
+  PHONEPILOT_SHARED_TOKEN: string;
+}
+
+const json = (value: unknown, status = 200) =>
+  new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+
+function authorized(request: Request, env: Env): boolean {
+  const value = request.headers.get("authorization") || "";
+  const supplied = value.startsWith("Bearer ") ? value.slice(7) : "";
+  return supplied.length > 0 && supplied === env.PHONEPILOT_SHARED_TOKEN;
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/health" && request.method === "GET") {
+      return json({ service: "phonepilot-relay", status: "ok", protocol: 1, mode: "ephemeral-readonly-until-approved" });
+    }
+    if (!authorized(request, env)) return json({ error: "unauthorized" }, 401);
+    if (url.pathname !== "/v1/connect" || request.method !== "GET") return json({ error: "not_found" }, 404);
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return json({ error: "websocket_required" }, 426);
+
+    const deviceId = url.searchParams.get("device");
+    const role = url.searchParams.get("role");
+    if (!deviceId || !/^[a-zA-Z0-9_-]{8,80}$/.test(deviceId)) return json({ error: "invalid_device_id" }, 400);
+    if (role !== "phone" && role !== "controller") return json({ error: "invalid_role" }, 400);
+    const id = env.PHONEPILOT_RELAY.idFromName(deviceId);
+    return env.PHONEPILOT_RELAY.get(id).fetch(request);
+  }
+};
+
+export class PhonePilotRelay extends DurableObject<Env> {
+  private phone?: WebSocket;
+  private controller?: WebSocket;
+
+  async fetch(request: Request): Promise<Response> {
+    const role = new URL(request.url).searchParams.get("role");
+    if (role !== "phone" && role !== "controller") return json({ error: "invalid_role" }, 400);
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    server.accept();
+
+    if (role === "phone") {
+      this.closeSocket(this.phone, 4001, "phone_reconnected");
+      this.phone = server;
+    } else {
+      this.closeSocket(this.controller, 4001, "controller_reconnected");
+      this.controller = server;
+    }
+
+    server.addEventListener("message", (event) => {
+      if (typeof event.data !== "string" || event.data.length > 1_500_000) {
+        this.closeSocket(server, 1009, "message_too_large");
+        return;
+      }
+      let message: Record<string, unknown>;
+      try { message = JSON.parse(event.data) as Record<string, unknown>; }
+      catch { server.send(JSON.stringify({ type: "error", error: "invalid_json" })); return; }
+
+      if (role === "phone") {
+        if (message.type === "screen" || message.type === "ui_state" || message.type === "action_result" || message.type === "approval_result") {
+          this.send(this.controller, { ...message, source: "phone" });
+        } else {
+          server.send(JSON.stringify({ type: "error", error: "unsupported_phone_message" }));
+        }
+      } else {
+        if (message.type === "get_state") {
+          this.send(this.phone, { type: "get_state", request_id: message.request_id });
+        } else if (message.type === "request_action") {
+          // The phone app must show a local approval prompt before executing any action.
+          this.send(this.phone, { type: "approval_required", request_id: message.request_id, action: message.action });
+        } else {
+          server.send(JSON.stringify({ type: "error", error: "unsupported_controller_message" }));
+        }
+      }
+    });
+
+    server.addEventListener("close", () => {
+      if (role === "phone" && this.phone === server) this.phone = undefined;
+      if (role === "controller" && this.controller === server) this.controller = undefined;
+    });
+    server.addEventListener("error", () => {
+      if (role === "phone" && this.phone === server) this.phone = undefined;
+      if (role === "controller" && this.controller === server) this.controller = undefined;
+    });
+
+    server.send(JSON.stringify({ type: "connected", role, protocol: 1 }));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private send(socket: WebSocket | undefined, message: unknown): void {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    try { socket.send(JSON.stringify(message)); } catch { /* peer disconnected */ }
+  }
+
+  private closeSocket(socket: WebSocket | undefined, code: number, reason: string): void {
+    try { socket?.close(code, reason); } catch { /* already closed */ }
+  }
+}
