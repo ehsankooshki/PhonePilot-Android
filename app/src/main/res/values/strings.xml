@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">PhonePilot</string>
+    <string name="accessibility_description">اجرای فرمان‌های دستی و تأییدشده کاربر مانند خانه، برگشت، اسکرول و تایپ.</string>
+</resources>
