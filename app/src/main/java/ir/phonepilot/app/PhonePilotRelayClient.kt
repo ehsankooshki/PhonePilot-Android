@@ -81,7 +81,13 @@ class PhonePilotRelayClient(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 synchronized(this@PhonePilotRelayClient) {
                     if (socket === webSocket) socket = null
-                    scheduleReconnect("اتصال قطع شد.")
+                    if (code == 4429) {
+                        shouldReconnect = false
+                        clearCredentials()
+                        onStatus("به دلیل ارسال بیش از حد درخواست‌ها اتصال محدود شد؛ پس از بررسی دوباره وصل شوید.")
+                    } else {
+                        scheduleReconnect("اتصال قطع شد.")
+                    }
                 }
             }
 
